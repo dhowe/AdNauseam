@@ -102,13 +102,7 @@
 //   https://github.com/gorhill/uBlock/issues/2029
 
 // >>>>>>>> start of HUGE-IF-BLOCK
-if ( typeof vAPI === 'object' && !vAPI.contentScript ) {
-
-/******************************************************************************/
-/******************************************************************************/
-/******************************************************************************/
-
-vAPI.contentScript = true;
+if ( typeof vAPI === 'object' ) {
 
 /******************************************************************************/
 /******************************************************************************/
@@ -1220,7 +1214,7 @@ vAPI.DOMFilterer = class {
             classesFromNode(document.body);
         }
         if ( newHashes.size !== 0 ) {
-            getSurveyResults(newHashes, true);
+            getSurveyResults(true);
         }
         addPendingList(qsa(document, '[id],[class]'));
         if ( hasPendingNodes() ) {
