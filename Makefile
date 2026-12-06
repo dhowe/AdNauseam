@@ -124,11 +124,11 @@ publish-edge:
 # Usage: make publish-firefox version=?
 publish-firefox:
 	node publish-extension/publish-firefox.js \
-		ghowner=gorhill \
-		ghrepo=uBlock \
+		ghowner=dhowe \
+		ghrepo=AdNauseam \
 		ghtag=$(version) \
 		ghasset=firefox \
-		storeid=uBlock0@raymondhill.net \
+		storeid=adnauseam@rednoise.org \
 		channel=listed
 
 # Usage: make publish-dev-chromium version=?
@@ -144,31 +144,31 @@ publish-dev-chromium:
 # Usage: make publish-dev-firefox version=?
 publish-dev-firefox:
 	node publish-extension/publish-firefox.js \
-		ghowner=gorhill \
-		ghrepo=uBlock \
+		ghowner=dhowe \
+		ghrepo=AdNauseam \
 		ghtag=$(version) \
 		ghasset=firefox \
-		storeid=uBlock0@raymondhill.net \
+		storeid=adnauseam@rednoise.org \
 		channel=unlisted
 
 # Usage: make upload-firefox version=?
 upload-firefox:
 	node publish-extension/upload-firefox.js \
-		ghowner=gorhill \
-		ghrepo=uBlock \
+		ghowner=dhowe \
+		ghrepo=AdNauseam \
 		ghtag=$(version) \
 		ghasset=firefox \
-		storeid=uBlock0@raymondhill.net \
+		storeid=adnauseam@rednoise.org \
 		channel=listed
 
 # Usage: make upload-dev-firefox version=?
 upload-dev-firefox:
 	node publish-extension/upload-firefox.js \
-		ghowner=gorhill \
-		ghrepo=uBlock \
+		ghowner=dhowe \
+		ghrepo=AdNauseam \
 		ghtag=$(version) \
 		ghasset=firefox \
-		storeid=uBlock0@raymondhill.net \
+		storeid=adnauseam@rednoise.org \
 		channel=unlisted \
 		updatepath=./dist/firefox/updates.json
 
