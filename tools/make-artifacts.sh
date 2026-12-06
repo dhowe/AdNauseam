@@ -3,7 +3,7 @@
 DO_FIREFOX=true
 DO_CHROME=true
 DO_OPERA=true
-DO_EDGE=true
+DO_EDGE=false
 DO_MV3=true
 
 # Different Operating Systems
