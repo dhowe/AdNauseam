@@ -1245,9 +1245,20 @@ const adnauseam = (function () {
     return (ad.pageDomain === ad.targetDomain);
   };
 
+  // results of findListsForFilter by raw filter, to be cleared when listEntries changes
+  const listsForFilterCache = new Map();
+
   const listsForFilter = function (filter) {
+    if (filter == null) return {};
+    if (!listsForFilterCache.has(filter.raw)) {
+      listsForFilterCache.set(filter.raw, findListsForFilter(filter.raw));
+    }
+    return listsForFilterCache.get(filter.raw);
+  };
+
+  // slow: searches the full text of every list
+  const findListsForFilter = function (raw) {
     const lists = {};
-    if (filter == null) return lists;
     let entry;
     let content;
     let pos;
@@ -1259,7 +1270,7 @@ const adnauseam = (function () {
       nativeCssHas: vAPI.webextFlavor.env.includes('native_css_has'),
       maxTokenLength: staticNetFilteringEngine.MAX_TOKEN_LENGTH,
     });
-    parser.parse(filter.raw);
+    parser.parse(raw);
 
     const compiler = staticNetFilteringEngine.createCompiler(parser);
     if ( compiler.compile(parser, writer) === false ) { return; }
@@ -1768,6 +1779,7 @@ const adnauseam = (function () {
     // relasted to https://github.com/dhowe/AdNauseam/issues/2110
     // to do: change the calls of "onListUpdated" and "onListsLoaded" so this next condition is not needed
     if (listEntries == undefined) return;
+    listsForFilterCache.clear();
     if (listEntries[path] == undefined) {
       // content, supportUrl Title
       listEntries[path] = details
@@ -1779,8 +1791,10 @@ const adnauseam = (function () {
   exports.onListsLoaded = async function (firstRun) {
 
     listEntries = {};
+    listsForFilterCache.clear();
     const entries = await staticFilteringReverseLookup.initWorker();
     entries.forEach((value, key) => listEntries[key] = value);
+    listsForFilterCache.clear(); // may have been filled while waiting
 
     devbuild = vAPI.webextFlavor.soup.has('devbuild');
     listsLoaded = true;
