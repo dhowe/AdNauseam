@@ -1,4 +1,10 @@
 
+# 3.29.6.1
+
+- [Merge to uBlock Origin v1.78.2](https://github.com/dhowe/AdNauseam/pull/2876)
+
+----------
+
 # 3.29.6
 
 - [Merge to uBlock Origin v1.77.4](https://github.com/dhowe/AdNauseam/pull/2867)
