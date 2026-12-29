@@ -27,7 +27,7 @@
 
 import µb from '../background.js';
 import { staticFilteringReverseLookup } from '../reverselookup.js';
-import staticNetFilteringEngine from '../static-net-filtering.js'
+import { FilterCompiler, MAX_TOKEN_LENGTH } from '../static-net-filtering.js'
 import { broadcast } from '../broadcast.js';
 
 import dnt from './dnt.js'
@@ -1257,11 +1257,11 @@ const adnauseam = (function () {
     const parser = new sfp.AstFilterParser({
       expertMode: true,
       nativeCssHas: vAPI.webextFlavor.env.includes('native_css_has'),
-      maxTokenLength: staticNetFilteringEngine.MAX_TOKEN_LENGTH,
+      maxTokenLength: MAX_TOKEN_LENGTH,
     });
     parser.parse(filter.raw);
 
-    const compiler = staticNetFilteringEngine.createCompiler(parser);
+    const compiler = new FilterCompiler();
     if ( compiler.compile(parser, writer) === false ) { return; }
 
     const compiledFilter = writer.last();
@@ -1304,11 +1304,11 @@ const adnauseam = (function () {
 
     // see https://github.com/dhowe/AdNauseam/issues/1801#issuecomment-816271511
     if (µb.userSettings.strictBlockingMode) {
-      logNetBlock('GlobalStrict', context.docDomain + ' :: ' + context.url);
+      logNetBlock('GlobalStrict', context.getDocDomain() + ' :: ' + context.url);
       return true;
     }
     else if (result === 4) { // never gets here
-      logNetBlock('LocalStrict', context.docDomain + ' :: ' + context.url);
+      logNetBlock('LocalStrict', context.getDocDomain() + ' :: ' + context.url);
       return true;
     }
   }
@@ -1353,12 +1353,12 @@ const adnauseam = (function () {
   const isBlockableRequest = function (result, context) {
 
     if (µb.userSettings.blockingMalware === false) {
-      logNetAllow('NoBlock', context.docDomain + ' :: ' + context.url); // 1.
+      logNetAllow('NoBlock', context.getDocDomain() + ' :: ' + context.url); // 1.
       return false;
     }
 
     if (!listsLoaded) {
-      logNetAllow('Loading', context.docDomain + ' :: ' + context.url); // 2.
+      logNetAllow('Loading', context.getDocDomain() + ' :: ' + context.url); // 2.
       return false;
     }
     
@@ -1368,14 +1368,14 @@ const adnauseam = (function () {
     }
     
     // Check if specific page is strict-blocked by the StrictBlockList
-    var getIsPageStrictBlocked = µb.getIsPageStrictBlocked(context.tabOrigin)
+    var getIsPageStrictBlocked = µb.getIsPageStrictBlocked(context.getTabOrigin())
     if (getIsPageStrictBlocked) {
-      logNetBlock('From StrictBlockList', context.tabOrigin);
+      logNetBlock('From StrictBlockList', context.getTabOrigin());
       return true;
     }
 
     ///////////////////////////////////////////////////////////////////////
-    const snfe = staticNetFilteringEngine, snfeData = snfe.toLogData();
+    const snfe = µb.staticNetFilteringEngine, snfeData = snfe.toLogData();
 
     /* Case 4 */
     const lists = listsForFilter(snfeData); // get lists that match the filter
@@ -2161,12 +2161,12 @@ const adnauseam = (function () {
       }
 
       // check the url in pageStore
-      // if perLoadAllowedRequestCount: 0 && contentLastModified : 0
+      // if perLoadAllowedRequestCount: 0 && contentToken : 0
       // adnauseam is not running on this page
       if (thisPageStore) {
 
         let modified = false;
-        if (thisPageStore.counts.blocked.any == 0 && thisPageStore.contentLastModified == 0) {
+        if (thisPageStore.counts.blocked.any == 0 && thisPageStore.contentToken == 0) {
           modified = addNotification(notifications, OperaSetting);
         } else {
           modified = removeNotification(notifications, OperaSetting);
@@ -2534,12 +2534,8 @@ const adnauseam = (function () {
 
   'use strict';
 
-  const onMessage = function (request, sender, callback) {
+  const onMessage = async function (request, sender) {
     //console.log("adnauseam.MSG: "+request.what);
-
-    switch (request.what) {
-      default: break;
-    } // Async
 
     let tabId = request.tabId || (sender && sender.tabId) || null;
     let pageStore = µb.pageStoreFromTabId(tabId);
@@ -2550,8 +2546,9 @@ const adnauseam = (function () {
         // Why do we do this?
         request.url && (request.url = trimChar(request.url, '/')); // no trailing slash
       }
-      callback(adnauseam[request.what](request, pageStore, tabId));
+      const response = adnauseam[request.what](request, pageStore, tabId);
       adnauseam.markUserAction(); // assume user-initiated and thus no longer 'idle'
+      return response;
 
     } else {
 

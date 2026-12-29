@@ -46,8 +46,6 @@ rm -rf $DES/assets/update-git.sh
 # uploader issue an error for hntrie.wasm and this prevents me from
 # updating uBO in the Opera store. The modules are unused anyway for
 # Chromium- based browsers.
-rm $DES/js/wasm/*.wasm
-rm $DES/js/wasm/*.wat
 rm $DES/lib/lz4/*.wasm
 rm $DES/lib/lz4/*.wat
 rm $DES/lib/publicsuffixlist/wasm/*.wasm

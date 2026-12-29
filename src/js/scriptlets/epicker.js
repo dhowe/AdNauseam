@@ -29,10 +29,9 @@ if ( vAPI === null ) { return; }
 if ( vAPI.pickerFrame ) { return; }
 vAPI.pickerFrame = true;
 
-const pickerUniqueId = `z${self.crypto.randomUUID().replaceAll('-', '').slice(16)}`;
-
+const browser = globalThis.browser ?? globalThis.chrome;
+const pickerUniqueId = `z${(Math.PI * Math.random()).toString(36).slice(2)}`;
 const reCosmeticAnchor = /^#(\$|\?|\$\?)?#/;
-
 const netFilterCandidates = [];
 const cosmeticFilterCandidates = [];
 
@@ -1288,10 +1287,11 @@ let pickerBootArgs;
 let pickerFramePort = null;
 
 const bootstrap = async ( ) => {
-    const pickerPassword = await vAPI.messaging.send('elementPicker', {
-        what: 'elementPickerPassword'
+    const pickerPairing = await vAPI.messaging.send('elementPicker', {
+        what: 'elementPickerPairing',
+        contentScript: true,
     });
-    if ( typeof pickerPassword !== 'string' ) { return; }
+    if ( Boolean(pickerPairing?.password) === false ) { return; }
     pickerBootArgs = await vAPI.messaging.send('elementPicker', {
         what: 'elementPickerArguments'
     });
@@ -1303,39 +1303,42 @@ const bootstrap = async ( ) => {
         lastNetFilterHostname = eprom.lastNetFilterHostname || '';
         lastNetFilterUnion = eprom.lastNetFilterUnion || '';
     }
-    const url = new URL(pickerBootArgs.pickerURL);
+    const url = new URL(pickerBootArgs.url);
     if ( pickerBootArgs.zap ) {
         url.searchParams.set('zap', '1');
     }
     return new Promise(resolve => {
         pickerContainer = document.createElement('div');
+        document.documentElement.append(pickerContainer);
         const shadowRoot = pickerContainer.attachShadow({
             mode: 'closed',
             delegatesFocus: true,
         });
         const iframe = document.createElement('iframe');
         iframe.setAttribute(pickerUniqueId, '');
+        const onMessage = msg => {
+            browser.runtime.onMessage.removeListener(onMessage);
+            if ( msg?.what !== 'elementPickerPairing' || msg?.succeed !== true ) {
+                return resolve();
+            }
+            iframe.setAttribute('loaded', '');
+            const channel = new MessageChannel();
+            pickerFramePort = channel.port1;
+            pickerFramePort.onmessage = ev => {
+                onDialogMessage(ev.data || {});
+            };
+            pickerFramePort.onmessageerror = ( ) => {
+                quitPicker();
+            };
+            iframe.contentWindow.postMessage(
+                { what: 'epickerStart', password: pickerPairing.password },
+                url.origin,
+                [ channel.port2 ]
+            );
+            resolve(iframe);
+        };
+        browser.runtime.onMessage.addListener(onMessage);
         shadowRoot.append(iframe);
-        document.documentElement.append(pickerContainer);
-        iframe.addEventListener('load', ( ) => {
-            self.setTimeout(( ) => {
-                iframe.setAttribute('loaded', '');
-                const channel = new MessageChannel();
-                pickerFramePort = channel.port1;
-                pickerFramePort.onmessage = ev => {
-                    onDialogMessage(ev.data || {});
-                };
-                pickerFramePort.onmessageerror = ( ) => {
-                    quitPicker();
-                };
-                iframe.contentWindow.postMessage(
-                    { what: 'epickerStart', password: pickerPassword },
-                    url.href,
-                    [ channel.port2 ]
-                );
-                resolve(iframe);
-            }, 147);
-        }, { once: true });
         iframe.contentWindow.location = url.href;
     });
 };

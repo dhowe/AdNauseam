@@ -37,7 +37,8 @@ import './utils.js';
 
 // ADN imports
 import adnauseam from './adn/core.js'
-import { ubolog } from './console.js';
+
+import * as frameManager from './vapi-contexts.js';
 
 import {
     permanentFirewall,
@@ -48,6 +49,7 @@ import {
     sessionURLFiltering,
 } from './filtering-engines.js';
 
+import { StaticNetFilteringEngine } from './static-net-filtering.js';
 import cacheStorage from './cachestorage.js';
 import contextMenu from './contextmenu.js';
 import io from './assets.js';
@@ -55,7 +57,7 @@ import { redirectEngine } from './redirect-engine.js';
 import scriptletFilteringEngine from './scriptlet-filtering.js';
 import staticExtFilteringEngine from './static-ext-filtering.js';
 import { staticFilteringReverseLookup } from './reverselookup.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
+import { ubolog } from './console.js';
 import webRequest from './traffic.js';
 import µb from './background.js';
 
@@ -66,10 +68,12 @@ let thisVersionInt = 0;
 
 /******************************************************************************/
 
+vAPI.tabs = new vAPI.Tabs();
+
 vAPI.app.onShutdown = ( ) => {
     staticFilteringReverseLookup.shutdown();
     io.updateStop();
-    staticNetFilteringEngine.reset();
+    µb.staticNetFilteringEngine.reset();
     staticExtFilteringEngine.reset();
     sessionFirewall.reset();
     permanentFirewall.reset();
@@ -86,51 +90,12 @@ vAPI.alarms.onAlarm.addListener(alarm => {
 
 /******************************************************************************/
 
-// This is called only once, when everything has been loaded in memory after
-// the extension was launched. It can be used to inject content scripts
-// in already opened web pages, to remove whatever nuisance could make it to
-// the web pages before uBlock was ready.
-//
-// https://bugzilla.mozilla.org/show_bug.cgi?id=1652925#c19
-//   Mind discarded tabs.
-
-const initializeTabs = async ( ) => {
-    // https://github.com/chrisaljoudi/uBlock/issues/129
-    //  Inject content scripts programmatically. This may be necessary for web
-    //  pages which were loaded before uBO launched.
-    const manifest = browser.runtime.getManifest();
-    const injectDeclarativeContentScripts = tabId => {
-        for ( const contentScript of manifest.content_scripts ) {
-            for ( const file of contentScript.js ) {
-                browser.tabs.executeScript(tabId, {
-                    file,
-                    allFrames: contentScript.all_frames,
-                    runAt: contentScript.run_at,
-                });
-            }
-        }
-    };
-    await scriptletFilteringEngine.start();
-    const tabs = await vAPI.tabs.query({ url: '<all_urls>' });
-    for ( const tab of tabs  ) {
-        if ( tab.discarded === true ) { continue; }
-        if ( tab.status === 'unloaded' ) { continue; }
-        const { id, url } = tab;
-        µb.tabContextManager.commit(id, url);
-        µb.bindTabToPageStore(id, 'tabCommitted', tab);
-        if ( /^https?:\/\//.test(url) === false ) { continue; }
-        injectDeclarativeContentScripts(id);
-    }
-};
-
-/******************************************************************************/
-
 // To bring older versions up to date
 //
 // https://www.reddit.com/r/uBlockOrigin/comments/s7c9go/
 //   Abort suspending network requests when uBO is merely being installed.
 
-const onVersionReady = async lastVersion => {
+function onVersionReady(lastVersion) {
     lastVersionInt = vAPI.app.intFromVersion(lastVersion);
     thisVersionInt = vAPI.app.intFromVersion(vAPI.app.version);
     if ( thisVersionInt === lastVersionInt ) { return; }
@@ -139,24 +104,17 @@ const onVersionReady = async lastVersion => {
         version: vAPI.app.version,
         versionUpdateTime: Date.now(),
     });
-
-    // Special case: first installation
-    if ( lastVersionInt === 0 ) {
-        vAPI.net.unsuspend({ all: true, discard: true });
-        return;
-    }
-
     // Since built-in resources may have changed since last version, we
     // force a reload of all resources.
     redirectEngine.invalidateResourcesSelfie(io);
-};
+}
 
 /******************************************************************************/
 
 // https://github.com/uBlockOrigin/uBlock-issues/issues/1433
 //   Allow admins to add their own trusted-site directives.
 
-const onNetWhitelistReady = (netWhitelistRaw, adminExtra) => {
+function onNetWhitelistReady(netWhitelistRaw, adminExtra) {
     if ( typeof netWhitelistRaw === 'string' ) {
         netWhitelistRaw = netWhitelistRaw.split('\n');
     }
@@ -172,7 +130,7 @@ const onNetWhitelistReady = (netWhitelistRaw, adminExtra) => {
     }
 
     µb.trustedSites.fromLines(netWhitelistRaw);
-};
+}
 
 
 
@@ -203,14 +161,14 @@ const onNetStrictBlockListReady = function(netStrictBlockListRaw, adminExtra) {
 
 // User settings are in memory
 
-const onUserSettingsReady = fetched => {
+function onUserSettingsReady(fetched) {
     // Terminate suspended state?
     const tnow = Date.now() - vAPI.T0;
     if (
         vAPI.Net.canSuspend() &&
         fetched.suspendUntilListsAreLoaded === false
     ) {
-        vAPI.net.unsuspend({ all: true, discard: true });
+        vAPI.net.unsuspend({ discard: true, clear: false });
         ubolog(`Unsuspend network activity listener at ${tnow} ms`);
         µb.supportStats.unsuspendAfter = `${tnow} ms`;
     } else if (
@@ -259,7 +217,7 @@ const onUserSettingsReady = fetched => {
     ) {
         vAPI.net.setOptions({ cnameUncloakEnabled: false });
     }
-};
+}
 
 /******************************************************************************/
 
@@ -268,7 +226,7 @@ const onUserSettingsReady = fetched => {
 // https://github.com/uBlockOrigin/uBlock-issues/issues/1365
 //   Wait for removal of invalid cached data to be completed.
 
-const onCacheSettingsReady = async (fetched = {}) => {
+function onCacheSettingsReady(fetched = {}) {
     let selfieIsInvalid = false;
     if ( fetched.compiledMagic !== µb.systemSettings.compiledMagic ) {
         µb.compiledFormatChanged = true;
@@ -282,11 +240,11 @@ const onCacheSettingsReady = async (fetched = {}) => {
     if ( selfieIsInvalid === false ) { return; }
     µb.selfieManager.destroy({ janitor: true });
     cacheStorage.set(µb.systemSettings);
-};
+}
 
 /******************************************************************************/
 
-const onHiddenSettingsReady = async ( ) => {
+function onHiddenSettingsReady() {
     // Maybe customize webext flavor
     if ( µb.hiddenSettings.modifyWebextFlavor !== 'unset' ) {
         const tokens = µb.hiddenSettings.modifyWebextFlavor.split(/\s+/);
@@ -305,26 +263,11 @@ const onHiddenSettingsReady = async ( ) => {
         }
         ubolog(`Override default webext flavor with ${tokens}`);
     }
-
-    // Maybe disable WebAssembly
-    if ( vAPI.canWASM && µb.hiddenSettings.disableWebAssembly !== true ) {
-        const wasmModuleFetcher = function(path) {
-            return fetch(`${path}.wasm`, { mode: 'same-origin' }).then(
-                WebAssembly.compileStreaming
-            ).catch(reason => {
-                ubolog(reason);
-            });
-        };
-        staticNetFilteringEngine.enableWASM(wasmModuleFetcher, './js/wasm/').then(result => {
-            if ( result !== true ) { return; }
-            ubolog(`WASM modules ready ${Date.now()-vAPI.T0} ms after launch`);
-        });
-    }
-};
+}
 
 /******************************************************************************/
 
-const onFirstFetchReady = (fetched, adminExtra) => {
+function onFirstFetchReady(fetched, adminExtra) {
     // https://github.com/uBlockOrigin/uBlock-issues/issues/507
     //   Firefox-specific: somehow `fetched` is undefined under certain
     //   circumstances even though we asked to load with default values.
@@ -349,26 +292,26 @@ const onFirstFetchReady = (fetched, adminExtra) => {
     // Adn strict block list
     onNetStrictBlockListReady(fetched.netStrictBlockList, adminExtra);
     // end of adn
-};
+}
 
 /******************************************************************************/
 
-const toFetch = (from, fetched) => {
+function toFetch(from, fetched) {
     for ( const k in from ) {
         if ( Object.hasOwn(from, k) === false ) { continue; }
         fetched[k] = from[k];
     }
-};
+}
 
-const fromFetch = (to, fetched) => {
+function fromFetch(to, fetched) {
     for ( const k in to ) {
         if ( Object.hasOwn(to, k) === false ) { continue; }
         if ( Object.hasOwn(fetched, k) === false ) { continue; }
         to[k] = fetched[k];
     }
-};
+}
 
-const createDefaultProps = ( ) => {
+function createDefaultProps() {
     const fetchableProps = {
         'dynamicFilteringString': µb.dynamicFilteringDefault.join('\n'),
         'urlFilteringString': '',
@@ -379,11 +322,13 @@ const createDefaultProps = ( ) => {
     };
     toFetch(µb.restoreBackupSettings, fetchableProps);
     return fetchableProps;
-};
+}
 
 /******************************************************************************/
 
 µb.isReadyPromise = (async function start() {
+    µb.staticNetFilteringEngine = new StaticNetFilteringEngine();
+
     try {
         ubolog(`Start sequence of loading storage-based data ${Date.now()-vAPI.T0} ms after launch`);
 
@@ -392,7 +337,7 @@ const createDefaultProps = ( ) => {
         ubolog(`Admin settings ready ${Date.now()-vAPI.T0} ms after launch`);
 
         await µb.loadHiddenSettings();
-        await onHiddenSettingsReady();
+        onHiddenSettingsReady();
         ubolog(`Hidden settings ready ${Date.now()-vAPI.T0} ms after launch`);
 
         const adminExtra = await vAPI.adminStorage.get('toAdd');
@@ -406,7 +351,7 @@ const createDefaultProps = ( ) => {
 
         await vAPI.storage.get(createDefaultProps()).then(async fetched => {
             ubolog(`Version ready ${Date.now()-vAPI.T0} ms after launch`);
-            await onVersionReady(fetched.version);
+            onVersionReady(fetched.version);
             return fetched;
         }).then(fetched => {
             ubolog(`First fetch ready ${Date.now()-vAPI.T0} ms after launch`);
@@ -440,9 +385,6 @@ const createDefaultProps = ( ) => {
         console.trace(ex);
     }
 
-    // Prime the filtering engines before first use.
-    staticNetFilteringEngine.prime();
-
     // https://github.com/uBlockOrigin/uBlock-issues/issues/817#issuecomment-565730122
     //   Still try to load filter lists regardless of whether a serious error
     //   occurred in the previous initialization steps.
@@ -464,17 +406,25 @@ const createDefaultProps = ( ) => {
         }
     }
 
-    // Final initialization steps after all needed assets are in memory.
+    await scriptletFilteringEngine.start();
 
     // https://github.com/uBlockOrigin/uBlock-issues/issues/974
     //   This can be used to defer filtering decision-making.
     µb.readyToFilter = true;
 
-    // Initialize internal state with maybe already existing tabs.
-    await initializeTabs();
+    await frameManager.start();
 
     // Start network observers.
-    webRequest.start();
+    const suspended = µb.userSettings.suspendUntilListsAreLoaded;
+    if ( suspended !== true ) {
+        for ( const [ tabId, pageStore ] of µb.pageStores ) {
+            if ( pageStore.isTrusted() ) { continue; }
+            if ( vAPI.net.hasUnprocessedRequest(tabId) === false ) { continue; }
+            pageStore.hasUnprocessedRequest = true;
+        }
+    }
+    webRequest.start({ discard: suspended !== true });
+    vAPI.setDefaultIcon('', '');
 
     // Force an update of the context menu according to the currently
     // active tab.

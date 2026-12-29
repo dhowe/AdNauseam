@@ -19,6 +19,11 @@
     Home: https://github.com/gorhill/uBlock
 */
 
+/* global browser */
+
+import './vapi-network.js';
+import * as frameManager from './vapi-contexts.js';
+
 import {
     domainFromHostname,
     hostnameFromNetworkURL,
@@ -35,7 +40,7 @@ const dnsAPI = browser.dns || {
 const isPromise = o => o instanceof Promise;
 const isResolvedObject = o => o instanceof Object &&
     o instanceof Promise === false;
-const reIPv4 = /^\d+\.\d+\.\d+\.\d+$/
+const reIPv4 = /^\d+\.\d+\.\d+\.\d+$/;
 const skipDNS = proxyInfo =>
     proxyInfo && (proxyInfo.proxyDNS || proxyInfo.type?.charCodeAt(0) === 0x68 /* h */);
 
@@ -103,6 +108,9 @@ vAPI.Net = class extends vAPI.Net {
     }
 
     normalizeDetails(details) {
+        details.tabUrl = details.frameAncestors?.length
+            ? details.frameAncestors.at(-1).url
+            : frameManager.getTopURL(details.tabId);
         // https://github.com/uBlockOrigin/uBlock-issues/issues/3379
         if ( skipDNS(details.proxyInfo) && details.ip === '0.0.0.0' ) {
             details.ip = null;
@@ -165,13 +173,13 @@ vAPI.Net = class extends vAPI.Net {
         );
     }
 
-    onBeforeSuspendableRequest(details) {
+    onBeforeRequest(details) {
         const hn = hostnameFromNetworkURL(details.url);
         const dnsEntry = this.dnsFromCache(hn);
         if ( isResolvedObject(dnsEntry) && dnsEntry.ip ) {
             details.ip = dnsEntry.ip;
         }
-        const r = super.onBeforeSuspendableRequest(details);
+        const r = super.onBeforeRequest(details);
         if ( r !== undefined ) {
             if (
                 r.cancel === true ||
@@ -205,12 +213,12 @@ vAPI.Net = class extends vAPI.Net {
             }
         }
         if ( dnsEntry.ip && details.ip !== dnsEntry.ip ) {
-            details.ip = dnsEntry.ip
+            details.ip = dnsEntry.ip;
             proceed = true;
         }
         if ( proceed === false ) { return; }
         // Must call method on base class
-        return super.onBeforeSuspendableRequest(details);
+        return super.onBeforeRequest(details);
     }
 
     dnsToCache(hn, record, details) {
@@ -319,28 +327,24 @@ vAPI.Net = class extends vAPI.Net {
         return addresses.join('\n');
     }
 
-    suspendOneRequest(details) {
-        const pending = {
-            details: Object.assign({}, details),
-            resolve: undefined,
-            promise: undefined
-        };
-        pending.promise = new Promise(resolve => {
-            pending.resolve = resolve;
-        });
-        this.pendingRequests.push(pending);
-        return pending.promise;
+    suspendOneRequest(defer, details) {
+        if ( defer === false ) { return { details }; }
+        const { promise, resolve } = Promise.withResolvers();
+        return { details, resolve, outcome: promise };
     }
 
-    unsuspendAllRequests(discard = false) {
-        const pendingRequests = this.pendingRequests;
-        this.pendingRequests = [];
-        for ( const entry of pendingRequests ) {
-            entry.resolve(
-                discard !== true
-                    ? this.onBeforeSuspendableRequest(entry.details)
-                    : undefined
-            );
+    unsuspendManyRequests(tabId, entries, discard = false) {
+        for ( const entry of entries ) {
+            const { resolve } = entry;
+            if ( resolve === undefined ) { continue; }
+            let r;
+            if ( discard ) {
+                entry.outcome = undefined;
+            } else {
+                try { r = this.onBeforeRequest(entry.details); } catch { }
+            }
+            resolve(r);
+            entry.resolve = undefined;
         }
     }
 
@@ -349,3 +353,8 @@ vAPI.Net = class extends vAPI.Net {
     }
 };
 
+vAPI.net = new vAPI.Net();
+vAPI.net.start();
+vAPI.net.suspend();
+
+/******************************************************************************/

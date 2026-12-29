@@ -90,7 +90,7 @@
     }
   ],
   "incognito": "split",
-  "minimum_opera_version": "79.0",
+  "minimum_opera_version": "104.0",
   "options_page": "dashboard.html",
   "permissions": [
     "alarms",
