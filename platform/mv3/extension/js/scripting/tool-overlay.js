@@ -36,7 +36,7 @@ self.ubolOverlay = {
     url: new URL(document.baseURI),
     port: null,
     highlightedElements: [],
-    secretAttr: self.crypto.randomUUID().replaceAll('-', '').slice(16),
+    secretAttr: `z${(Math.PI * Math.random()).toString(36).slice(2)}`,
 
     start() {
         const cssStyle = [
@@ -45,6 +45,7 @@ self.ubolOverlay = {
             'border-radius: 0',
             'box-shadow: none',
             'color-scheme: light dark',
+            'cursor: crosshair',
             'display: block',
             'filter: none',
             'height: 100vh',
@@ -67,11 +68,10 @@ self.ubolOverlay = {
             'z-index: 2147483647',
             ''
         ].join(' !important;\n');
-        const escapedSecretAttr = CSS.escape(this.secretAttr);
         this.pickerCSS = [
-            `[${escapedSecretAttr}] { ${cssStyle} }`,
-            `[${escapedSecretAttr}][loaded] { visibility: visible !important; }`,
-            `[${escapedSecretAttr}][clicked] { cursor: crosshair !important; pointer-events: none !important; }`,
+            `[${this.secretAttr}] { ${cssStyle} }`,
+            `[${this.secretAttr}][loaded] { visibility: visible !important; }`,
+            `[${this.secretAttr}][clicked] { cursor: crosshair !important; pointer-events: none !important; }`,
         ].join('\n');
         self.addEventListener('scroll', this.onViewportChanged, { passive: true });
         self.addEventListener('resize', this.onViewportChanged, { passive: true });
@@ -310,16 +310,22 @@ self.ubolOverlay = {
     async install(file, onmessage) {
         this.file = file;
         const dynamicURL = new URL(this.webext.runtime.getURL(file));
-        const toolOverlaySecret = await this.sendMessage({
-            what: 'getToolOverlaySecret'
+        const toolOverlayPairing = await this.sendMessage({
+            what: 'toolOverlayPairing',
+            contentScript: true,
         });
+        if ( Boolean(toolOverlayPairing?.password) === false ) { return; }
         const { promise, resolve } = Promise.withResolvers();
         const frame = document.createElement('iframe');
         const secretAttr = this.secretAttr;
         frame.setAttribute(secretAttr, '');
         frame.style.visibility = 'hidden';
-        const onLoad = ( ) => {
-            frame.onload = null;
+        const onMessage = msg => {
+            this.webext.runtime.onMessage.removeListener(onMessage);
+            if ( msg?.what !== 'toolOverlayPairing' || msg?.succeed !== true ) {
+                resolve(false);
+                return stop();
+            }
             frame.setAttribute('loaded', '');
             const channel = new MessageChannel();
             const port = channel.port1;
@@ -337,7 +343,7 @@ self.ubolOverlay = {
             frame.contentWindow.postMessage(
                 {
                     what: 'startOverlay',
-                    secret: toolOverlaySecret,
+                    password: toolOverlayPairing.password,
                     url: document.baseURI,
                     width: self.innerWidth,
                     height: self.innerHeight,
@@ -351,17 +357,19 @@ self.ubolOverlay = {
             self.ubolOverlay.frame = frame;
             resolve(true);
         };
-        frame.onload = ( ) => {
-            frame.onload = onLoad;
-            frame.contentWindow.location = dynamicURL.href;
-        };
-        this.frameContainer = document.createElement('div');
-        const shadowRoot = this.frameContainer.attachShadow({
-            mode: 'closed',
-            delegatesFocus: true,
-        });
-        shadowRoot.append(frame);
-        document.documentElement.append(this.frameContainer);
+        this.webext.runtime.onMessage.addListener(onMessage);
+        if ( dynamicURL.href.startsWith('safari-web-extension:') ) {
+            document.documentElement.append(frame);
+        } else {
+            this.frameContainer = document.createElement('div');
+            document.documentElement.append(this.frameContainer);
+            const shadowRoot = this.frameContainer.attachShadow({
+                mode: 'closed',
+                delegatesFocus: true,
+            });
+            shadowRoot.append(frame);
+        }
+        frame.contentWindow.location = dynamicURL.href;
         return promise;
     },
 };

@@ -19,14 +19,11 @@
     Home: https://github.com/gorhill/uBlock
 */
 
-'use strict';
+import * as frameManager from './vapi-contexts.js';
 
-/******************************************************************************/
+import adnauseam from './adn/core.js' // ADN
+import dnt from './adn/dnt.js'; // ADN
 
-import io from './assets.js';
-import µb from './background.js';
-import adnauseam from './adn/core.js'
-import dnt from './adn/dnt.js';
 import {
     broadcast,
     filteringBehaviorChanged,
@@ -50,18 +47,20 @@ import {
 import contextMenu from './contextmenu.js';
 import cosmeticFilteringEngine from './cosmetic-filtering.js';
 import { hostnameFromURI } from './uri-utils.js';
+import io from './assets.js';
 import { redirectEngine } from './redirect-engine.js';
+import µb from './background.js';
 
 /******************************************************************************/
 /******************************************************************************/
 
 µb.isTrustedSite = function(url) {
     return this.trustedSites.isTrusted(url);
-}
+};
 
 µb.isNotTrustedSite = function(url) {
     return this.trustedSites.isTrusted(url) === false;
-}
+};
 
 µb.toggleTrustedStatus = function(url, scope, state) {
     const r = µb.trustedSites.toggle(url, scope, state);
@@ -69,7 +68,7 @@ import { redirectEngine } from './redirect-engine.js';
     µb.saveWhitelist();
     filteringBehaviorChanged({ hostname: hostnameFromURI(url) });
     return r;
-}
+};
 
 /******************************************************************************/
 // ADN - Strict Block List
@@ -149,6 +148,7 @@ import { redirectEngine } from './redirect-engine.js';
         if ( value === true ) {
             us.popupPanelSections |= 0b11111;
         }
+        filteringBehaviorChanged();
         break;
     case 'autoUpdate':
         this.scheduleAssetUpdater({ updateDelay: value ? 2000 : 0 });
@@ -277,7 +277,7 @@ import { redirectEngine } from './redirect-engine.js';
     targetElement,
     zap = false,
 ) {
-    if ( vAPI.isBehindTheSceneTabId(tabId) ) { return; }
+    if ( tabId === frameManager.TAB_ID_NONE ) { return; }
 
     this.epickerArgs.target = targetElement || '';
     this.epickerArgs.zap = zap;
@@ -285,7 +285,7 @@ import { redirectEngine } from './redirect-engine.js';
     // https://github.com/uBlockOrigin/uBlock-issues/issues/40
     //   The element picker needs this library
     if ( zap !== true ) {
-        vAPI.tabs.executeScript(tabId, {
+        await vAPI.tabs.executeScript(tabId, {
             file: '/lib/diff/swatinem_diff.js',
             runAt: 'document_end',
         });

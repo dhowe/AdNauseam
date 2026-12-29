@@ -26,17 +26,20 @@
 
 /******************************************************************************/
 
+import './vapi-toolbar.js';
 import webext from './webext.js';
 import { ubolog } from './console.js';
-import { makeCloneable } from './adn/adn-utils.js';
 
 /******************************************************************************/
 
+const EXTENSION_ORIGIN = vAPI.getURL('').replace(/\/$/, '');
 const manifest = browser.runtime.getManifest();
 
-vAPI.cantWebsocket =
-    browser.webRequest.ResourceType instanceof Object === false  ||
-    browser.webRequest.ResourceType.WEBSOCKET !== 'websocket';
+if ( EXTENSION_ORIGIN.startsWith('moz-extension:') ) {
+    vAPI.isGecko = true;
+} else if ( EXTENSION_ORIGIN.startsWith('chrome-extension:') ) {
+    vAPI.isBlink = true;
+}
 
 vAPI.canWASM = vAPI.webextFlavor.soup.has('chromium') === false;
 if ( vAPI.canWASM === false ) {
@@ -261,58 +264,17 @@ vAPI.browserSettings = (( ) => {
 /******************************************************************************/
 /******************************************************************************/
 
-vAPI.isBehindTheSceneTabId = function(tabId) {
-    return tabId < 0;
-};
-
 vAPI.unsetTabId = 0;
 vAPI.noTabId = -1;      // definitely not any existing tab
 
 // To ensure we always use a good tab id
-const toTabId = function(tabId) {
-    return typeof tabId === 'number' && isNaN(tabId) === false
-        ? tabId
-        : 0;
-};
+const toTabId = tabId =>
+    typeof tabId === 'number' && isNaN(tabId) === false ? tabId : 0;
 
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webNavigation
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs
 
 vAPI.Tabs = class {
-    constructor() {
-        browser.webNavigation.onCreatedNavigationTarget.addListener(details => {
-            this.onCreatedNavigationTargetHandler(details);
-        });
-        browser.webNavigation.onCommitted.addListener(details => {
-            const { frameId, tabId } = details;
-            if ( frameId === 0 && tabId > 0 && details.transitionType === 'reload' ) {
-                if ( vAPI.net && vAPI.net.hasUnprocessedRequest(tabId) ) {
-                    vAPI.net.removeUnprocessedRequest(tabId);
-                }
-            }
-            this.onCommittedHandler(details);
-        });
-        browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-            this.onUpdatedHandler(tabId, changeInfo, tab);
-        });
-        browser.tabs.onActivated.addListener(details => {
-            this.onActivated(details);
-        });
-        // https://github.com/uBlockOrigin/uBlock-issues/issues/151
-        // https://github.com/uBlockOrigin/uBlock-issues/issues/680#issuecomment-515215220
-        if ( browser.windows instanceof Object ) {
-            browser.windows.onFocusChanged.addListener(windowId => {
-                this.onFocusChangedHandler(windowId);
-            });
-        }
-        browser.tabs.onRemoved.addListener((tabId, details) => {
-            if ( vAPI.net && vAPI.net.hasUnprocessedRequest(tabId) ) {
-                vAPI.net.removeUnprocessedRequest(tabId);
-            }
-            this.onRemovedHandler(tabId, details);
-        });
-    }
-
     async executeScript(...args) {
         let result;
         try {
@@ -584,66 +546,6 @@ vAPI.Tabs = class {
         if ( s.search(/\s/) === -1 ) { return url; }
         return s.replace(/\s+/, '') + url.slice(pos);
     }
-
-    onCreatedNavigationTargetHandler(details) {
-        if ( typeof details.url !== 'string' ) {
-            details.url = '';
-        }
-        if ( /^https?:\/\//.test(details.url) === false ) {
-            details.frameId = 0;
-            details.url = this.sanitizeURL(details.url);
-            this.onNavigation(details);
-        }
-        this.onCreated(details);
-    }
-
-    onCommittedHandler(details) {
-        details.url = this.sanitizeURL(details.url);
-        this.onNavigation(details);
-    }
-
-    onUpdatedHandler(tabId, changeInfo, tab) {
-        // Ignore uninteresting update events
-        const { status = '', title = '', url = '' } = changeInfo;
-        if ( status === '' && title === '' && url === '' ) { return; }
-        // https://github.com/gorhill/uBlock/issues/3073
-        //   Fall back to `tab.url` when `changeInfo.url` is not set.
-        if ( url === '' ) {
-            changeInfo.url = tab && tab.url;
-        }
-        if ( changeInfo.url ) {
-            changeInfo.url = this.sanitizeURL(changeInfo.url);
-        }
-        this.onUpdated(tabId, changeInfo, tab);
-    }
-
-    onRemovedHandler(tabId, details) {
-        this.onClosed(tabId, details);
-    }
-
-    onFocusChangedHandler(windowId) {
-        if ( windowId === browser.windows.WINDOW_ID_NONE ) { return; }
-        vAPI.tabs.query({ active: true, windowId }).then(tabs => {
-            if ( tabs.length === 0 ) { return; }
-            const tab = tabs[0];
-            this.onActivated({ tabId: tab.id, windowId: tab.windowId });
-        });
-    }
-
-    onActivated(/* details */) {
-    }
-
-    onClosed(/* tabId, details */) {
-    }
-
-    onCreated(/* details */) {
-    }
-
-    onNavigation(/* details */) {
-    }
-
-    onUpdated(/* tabId, changeInfo, tab */) {
-    }
 };
 
 /******************************************************************************/
@@ -684,272 +586,6 @@ if ( webext.windows instanceof Object ) {
 /******************************************************************************/
 /******************************************************************************/
 
-if ( webext.browserAction instanceof Object ) {
-    vAPI.browserAction = {
-        setTitle: async function() {
-            try {
-                await webext.browserAction.setTitle(...arguments);
-            }
-            catch {
-            }
-        },
-    };
-    // Not supported on Firefox for Android
-    if ( webext.browserAction.setIcon ) {
-        vAPI.browserAction.setBadgeTextColor = async function() {
-            try {
-                await webext.browserAction.setBadgeTextColor(...arguments);
-            }
-            catch {
-            }
-        };
-        vAPI.browserAction.setBadgeBackgroundColor = async function() {
-            try {
-                await webext.browserAction.setBadgeBackgroundColor(...arguments);
-            }
-            catch {
-            }
-        };
-        vAPI.browserAction.setBadgeText = async function() {
-            try {
-                await webext.browserAction.setBadgeText(...arguments);
-            }
-            catch {
-            }
-        };
-        vAPI.browserAction.setIcon = async function() {
-            try {
-                await webext.browserAction.setIcon(...arguments);
-            }
-            catch {
-            }
-        };
-    }
-}
-
-/******************************************************************************/
-/******************************************************************************/
-
-// Must read: https://code.google.com/p/chromium/issues/detail?id=410868#c8
-
-// https://github.com/chrisaljoudi/uBlock/issues/19
-// https://github.com/chrisaljoudi/uBlock/issues/207
-// Since we may be called asynchronously, the tab id may not exist
-// anymore, so this ensures it does still exist.
-
-// https://developer.mozilla.org/en-US/Add-ons/WebExtensions/API/browserAction#Browser_compatibility
-//   Firefox for Android does no support browser.browserAction.setIcon().
-//   Performance: use ImageData for platforms supporting it.
-
-// https://github.com/uBlockOrigin/uBlock-issues/issues/32
-//   Ensure ImageData for toolbar icon is valid before use.
-
-{
-    const browserAction = vAPI.browserAction;
-    const titleTemplate = `${browser.runtime.getManifest().browser_action.default_title} ({badge})`;
-    const icons = [
-        { path: {
-            '16': 'img/adn_off_16.png',
-            '32': 'img/adn_off_32.png',
-            '64': 'img/adn_off_32.png', // ADN: to-do - add 64px icon
-        } },
-        { path: {
-            '16': 'img/adn_on_16.png',
-            '32': 'img/adn_on_32.png',
-            '64': 'img/adn_on_32.png', // ADN: to-do - add 64px icon
-        } },
-        { path: {
-            '16': 'img/adn_active_16.png',
-            '32': 'img/adn_active_32.png',
-            '64': 'img/adn_active_32.png', // ADN: to-do - add 64px icon
-        } },
-        { path: {
-            '16': 'img/adn_dnt_on_16.png',
-            '32': 'img/adn_dnt_on_32.png',
-            '64': 'img/adn_dnt_on_32.png', // ADN: to-do - add 64px icon
-        } },
-        { path: {
-            '16': 'img/adn_dnt_active_16.png',
-            '32': 'img/adn_dnt_active_32.png',
-            '64': 'img/adn_dnt_active_32.png', // ADN: to-do - add 64px icon
-        } },
-        { path: {
-            '16': 'img/adn_strict_on_16.png',
-            '32': 'img/adn_strict_on_32.png',
-            '64': 'img/adn_strict_on_32.png', // ADN: to-do - add 64px icon
-        } },
-        { path: {
-            '16': 'img/adn_strict_active_16.png',
-            '32': 'img/adn_strict_active_32.png',
-            '64': 'img/adn_strict_active_32.png', // ADN: to-do - add 64px icon
-        } },
-    ];
-
-    (( ) => {
-        if ( browserAction.setIcon === undefined ) { return; }
-
-        // The global badge text and background color.
-        if ( browserAction.setBadgeBackgroundColor !== undefined ) {
-            browserAction.setBadgeBackgroundColor({ color: '#666666' });
-        }
-        if ( browserAction.setBadgeTextColor !== undefined ) {
-            browserAction.setBadgeTextColor({ color: '#FFFFFF' });
-        }
-
-        // As of 2018-05, benchmarks show that only Chromium benefits for sure
-        // from using ImageData.
-        //
-        // Chromium creates a new ImageData instance every call to setIcon
-        // with paths:
-        // https://cs.chromium.org/chromium/src/extensions/renderer/resources/set_icon.js?l=56&rcl=99be185c25738437ecfa0dafba72a26114196631
-        //
-        // Firefox uses an internal cache for each setIcon's paths:
-        // https://searchfox.org/mozilla-central/rev/5ff2d7683078c96e4b11b8a13674daded935aa44/browser/components/extensions/parent/ext-browserAction.js#631
-        if ( vAPI.webextFlavor.soup.has('chromium') === false ) { return; }
-
-        const imgs = [];
-        for ( let i = 0; i < icons.length; i++ ) {
-            for ( const key of Object.keys(icons[i].path) ) {
-                if ( parseInt(key, 10) >= 64 ) { continue; }
-                imgs.push({ i: i, p: key, cached: false });
-            }
-        }
-
-        // https://github.com/uBlockOrigin/uBlock-issues/issues/296
-        const safeGetImageData = function(ctx, w, h) {
-            let data;
-            try {
-                data = ctx.getImageData(0, 0, w, h);
-            } catch {
-            }
-            return data;
-        };
-
-        const onLoaded = function() {
-            for ( const img of imgs ) {
-                if ( img.r.complete === false ) { return; }
-            }
-            const ctx = document.createElement('canvas')
-                .getContext('2d', { willReadFrequently: true });
-            const iconData = [ null, null, null, null, null, null, null]; // adn
-            for ( const img of imgs ) {
-                if ( img.cached ) { continue; }
-                const w = img.r.naturalWidth, h = img.r.naturalHeight;
-                ctx.width = w; ctx.height = h;
-                ctx.clearRect(0, 0, w, h);
-                ctx.drawImage(img.r, 0, 0);
-                if ( iconData[img.i] === null ) { iconData[img.i] = {}; }
-                const imgData = safeGetImageData(ctx, w, h);
-                if (
-                    imgData instanceof Object === false ||
-                    imgData.data instanceof Uint8ClampedArray === false ||
-                    imgData.data[0] !== 0 ||
-                    imgData.data[1] !== 0 ||
-                    imgData.data[2] !== 0 ||
-                    imgData.data[3] !== 0 || // Adn
-                    imgData.data[4] !== 0 || // Adn
-                    imgData.data[5] !== 0  // Adn
-                ) {
-                    return;
-                }
-                iconData[img.i][img.p] = imgData;
-                img.cached = true;
-            }
-            for ( let i = 0; i < iconData.length; i++ ) {
-                if ( iconData[i] ) {
-                    icons[i] = { imageData: iconData[i] };
-                }
-            }
-        };
-        for ( const img of imgs ) {
-            img.r = new Image();
-            img.r.addEventListener('load', onLoaded, { once: true });
-            img.r.src = icons[img.i].path[img.p];
-        }
-    })();
-
-    // parts: bit 0 = icon
-    //        bit 1 = badge text
-    //        bit 2 = badge color
-    //        bit 3 = hide badge
-
-    vAPI.setIcon = async function(tabId, details) {
-        tabId = toTabId(tabId);
-        if ( tabId === 0 ) { return; }
-
-        const tab = await vAPI.tabs.get(tabId);
-        if ( tab === null ) { return; }
-
-        const hasUnprocessedRequest = vAPI.net && vAPI.net.hasUnprocessedRequest(tabId);
-        const { parts, state } = details;
-        const { badge, color } = hasUnprocessedRequest
-            ? { badge: '!', color: '#FC0' }
-            : details;
-
-        if ( browserAction.setIcon !== undefined ) {
-            if ( parts === undefined || (parts & 0b0001) !== 0 ) {
-                browserAction.setIcon(
-                    Object.assign({ tabId: tab.id }, icons[state])
-                );
-            }
-            if ( (parts & 0b0010) !== 0 ) {
-                browserAction.setBadgeText({
-                    tabId: tab.id,
-                    text: (parts & 0b1000) === 0 ? badge : ''
-                });
-            }
-            if ( (parts & 0b0100) !== 0 ) {
-                browserAction.setBadgeBackgroundColor({ tabId: tab.id, color });
-            }
-        }
-
-        // Insert the badge text in the title if:
-        // - the platform does not support browserAction.setIcon(); OR
-        // - the rendering of the badge is disabled
-        if ( browserAction.setTitle !== undefined ) {
-            const title = titleTemplate.replace('{badge}',
-                state === 1 ? (badge !== '' ? badge : '0') : 'off'
-            );
-            browserAction.setTitle({ tabId: tab.id, title });
-        }
-
-        if ( vAPI.contextMenu instanceof Object ) {
-            vAPI.contextMenu.onMustUpdate(tabId);
-        }
-    };
-
-    vAPI.setDefaultIcon = function(flavor, text) {
-        if ( browserAction.setIcon === undefined ) { return; }
-        browserAction.setIcon({
-            path: {
-                '16': `img/icon_16.png`, //'16': `img/icon_16${flavor}.png`, // Adn
-                '32': `img/icon_32.png`, //'32': `img/icon_32${flavor}.png`, // Adn
-                '64': `img/icon_64.png`,
-            }
-        });
-        browserAction.setBadgeText({ text });
-        browserAction.setBadgeBackgroundColor({
-            color: text === '!' ? '#FC0' : '#666'
-        });
-    };
-}
-
-browser.browserAction.onClicked.addListener(function(tab) {
-    vAPI.tabs.open({
-        select: true,
-        url: `popup-fenix.html?tabId=${tab.id}&intab=1`,
-    });
-});
-
-/******************************************************************************/
-/******************************************************************************/
-
-// https://github.com/uBlockOrigin/uBlock-issues/issues/710
-//   uBO uses only ports to communicate with its auxiliary pages and
-//   content scripts. Whether a message can trigger a privileged operation is
-//   decided based on whether the port from which a message is received is
-//   privileged, which is a status evaluated once, at port connection time.
-//
 // https://github.com/uBlockOrigin/uBlock-issues/issues/1992
 //   If present, use MessageSender.origin to determine whether the port is
 //   from a privileged page, otherwise use MessageSender.url.
@@ -957,110 +593,44 @@ browser.browserAction.onClicked.addListener(function(tab) {
 //   compromised renderer.
 
 vAPI.messaging = {
-    ports: new Map(),
     listeners: new Map(),
     defaultHandler: null,
-    PRIVILEGED_ORIGIN: vAPI.getURL('').slice(0, -1),
-    NOOPFUNC: function(){},
     UNHANDLED: 'vAPI.messaging.notHandled',
 
-    listen: function(details) {
+    listen(details) {
         this.listeners.set(details.name, {
             fn: details.listener,
             privileged: details.privileged === true
         });
     },
 
-    onPortDisconnect: function(port) {
-        this.ports.delete(port.name);
-        void browser.runtime.lastError;
-    },
-
-    // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/Port
-    //   port.sender is always present for onConnect() listeners.
-    onPortConnect: function(port) {
-        port.onDisconnect.addListener(port =>
-            this.onPortDisconnect(port)
-        );
-        port.onMessage.addListener((request, port) =>
-            this.onPortMessage(request, port)
-        );
-        const portDetails = { port };
-        const sender = port.sender;
-        const { origin, tab, url } = sender;
-        portDetails.frameId = sender.frameId;
-        portDetails.frameURL = url;
-        portDetails.privileged = origin !== undefined
-            ? origin === this.PRIVILEGED_ORIGIN
-            : url.startsWith(this.PRIVILEGED_ORIGIN);
-        if ( tab ) {
-            portDetails.tabId = tab.id;
-            portDetails.tabURL = tab.url;
-        }
-        this.ports.set(port.name, portDetails);
-        // https://bugzilla.mozilla.org/show_bug.cgi?id=1652925#c24
-        port.sender = undefined;
-    },
-
-    setup: function(defaultHandler) {
+    setup(defaultHandler) {
         if ( this.defaultHandler !== null ) { return; }
-
         if ( typeof defaultHandler !== 'function' ) {
             defaultHandler = function() {
                 return this.UNHANDLED;
             };
         }
         this.defaultHandler = defaultHandler;
-
-        browser.runtime.onConnect.addListener(
-            port => this.onPortConnect(port)
-        );
-
-        // https://bugzilla.mozilla.org/show_bug.cgi?id=1392067
-        //   Workaround: manually remove ports matching removed tab.
-        if (
-            vAPI.webextFlavor.soup.has('firefox') &&
-            vAPI.webextFlavor.major < 61
-        ) {
-            browser.tabs.onRemoved.addListener(tabId => {
-                for ( const { port, tabId: portTabId } of this.ports.values() ) {
-                    if ( portTabId !== tabId ) { continue; }
-                    this.onPortDisconnect(port);
-                }
-            });
-        }
     },
 
-    broadcast: function(message) {
-        if (message.what === 'notifications') { // ADN
-
-          makeCloneable(message.notifications); // #1163
+    isPrivilegedContext(sender) {
+        const { origin } = sender;
+        if ( origin ) {
+            return origin === EXTENSION_ORIGIN;
         }
-        const messageWrapper = { broadcast: true, msg: message };
-        for ( const { port } of this.ports.values() ) {
-            try {
-                port.postMessage(messageWrapper);
-            } catch(ex) {
-                this.onPortDisconnect(port);
-            }
-        }
-        if ( this.defaultHandler ) {
-            this.defaultHandler(message, null, ( ) => { });
-        }
+        return sender.url.startsWith(EXTENSION_ORIGIN);
     },
 
-    onFrameworkMessage: function(request, port, callback) {
-        const portDetails = this.ports.get(port.name) || {};
-        const tabId = portDetails.tabId;
+    async onFrameworkMessage(request, sender) {
+        const tabId = sender.tabId;
         const msg = request.msg;
         switch ( msg.what ) {
         case 'localStorage': {
-            if ( portDetails.privileged !== true ) { break; }
-            const args = msg.args || [];
-            vAPI.localStorage[msg.fn](...args).then(result => {
-                callback(result);
-            });
-            break;
+            const fromPrivilegedContext = this.isPrivilegedContext(sender);
+            if ( fromPrivilegedContext !== true ) { break; }
+            const args = msg.args ?? [];
+            return vAPI.localStorage[msg.fn](...args);
         }
         case 'userCSS': {
             if ( tabId === undefined ) { break; }
@@ -1068,7 +638,7 @@ vAPI.messaging = {
             if ( msg.add ) {
                 const details = {
                     code: undefined,
-                    frameId: portDetails.frameId,
+                    frameId: sender.frameId,
                     matchAboutBlank: true,
                     runAt: 'document_start',
                 };
@@ -1080,7 +650,7 @@ vAPI.messaging = {
             if ( msg.remove ) {
                 const details = {
                     code: undefined,
-                    frameId: portDetails.frameId,
+                    frameId: sender.frameId,
                     matchAboutBlank: true,
                 };
                 for ( const cssText of msg.remove ) {
@@ -1088,9 +658,7 @@ vAPI.messaging = {
                     promises.push(vAPI.tabs.removeCSS(tabId, details));
                 }
             }
-            Promise.all(promises).then(( ) => {
-                callback();
-            });
+            await Promise.all(promises);
             break;
         }
         default:
@@ -1098,344 +666,44 @@ vAPI.messaging = {
         }
     },
 
-    // Use a wrapper to avoid closure and to allow reuse.
-    CallbackWrapper: class {
-        constructor(messaging, port, msgId) {
-            this.messaging = messaging;
-            this.callback = this.proxy.bind(this); // bind once
-            this.init(port, msgId);
+    async onDispatch(request, sender) {
+        const { tab } = sender;
+        if ( tab?.id ) {
+            sender.tabId = tab.id;
         }
-        init(port, msgId) {
-            this.port = port;
-            this.msgId = msgId;
-            return this;
-        }
-        proxy(response) {
-            // https://github.com/chrisaljoudi/uBlock/issues/383
-            try {
-                this.port.postMessage({
-                    msgId: this.msgId,
-                    msg: response !== undefined ? response : null,
-                });
-            } catch {
-                this.messaging.onPortDisconnect(this.port);
-            }
-            // Store for reuse
-            this.port = null;
-            this.messaging.callbackWrapperJunkyard.push(this);
-        }
-    },
-
-    callbackWrapperJunkyard: [],
-
-    callbackWrapperFactory: function(port, msgId) {
-        return this.callbackWrapperJunkyard.length !== 0
-            ? this.callbackWrapperJunkyard.pop().init(port, msgId)
-            : new this.CallbackWrapper(this, port, msgId);
-    },
-
-    onPortMessage: function(request, port) {
-        // prepare response
-        let callback = this.NOOPFUNC;
-        if ( request.msgId !== undefined ) {
-            callback = this.callbackWrapperFactory(port, request.msgId).callback;
-        }
-
-        // Content process to main process: framework handler.
         if ( request.channel === 'vapi' ) {
-            this.onFrameworkMessage(request, port, callback);
-            return;
+            return this.onFrameworkMessage(request, sender);
         }
-
-        // Auxiliary process to main process: specific handler
-        const portDetails = this.ports.get(port.name);
-        if ( portDetails === undefined ) { return; }
-
+        const fromPrivilegedContext = this.isPrivilegedContext(sender);
         const listenerDetails = this.listeners.get(request.channel);
-        let r = this.UNHANDLED;
-        if (
-            (listenerDetails !== undefined) &&
-            (listenerDetails.privileged === false || portDetails.privileged)
-            
-        ) {
-            r = listenerDetails.fn(request.msg, portDetails, callback);
+        if ( listenerDetails ) {
+            if ( listenerDetails.privileged ) {
+                if ( fromPrivilegedContext !== true ) { return; }
+            }
+            const r = await listenerDetails.fn(request.msg, sender);
+            if ( r !== this.UNHANDLED ) { return r; }
         }
-        if ( r !== this.UNHANDLED ) { return; }
-
-        // Auxiliary process to main process: default handler
-        if ( portDetails.privileged ) {
-            r = this.defaultHandler(request.msg, portDetails, callback);
-            if ( r !== this.UNHANDLED ) { return; }
-        }
-
-        // Auxiliary process to main process: no handler
-        ubolog(
-            `vAPI.messaging.onPortMessage > unhandled request: ${JSON.stringify(request.msg)}`,
-            request
-        );
-
-        // Need to callback anyways in case caller expected an answer, or
-        // else there is a memory leak on caller's side
-        callback();
+        if ( fromPrivilegedContext !== true ) { return; }
+        const r = await this.defaultHandler(request.msg, sender);
+        if ( r !== this.UNHANDLED ) { return r; }
+        ubolog(`vAPI.messaging.onDispatch: unhandled request ${JSON.stringify(request.msg)}`);
     },
-};
 
-/******************************************************************************/
-/******************************************************************************/
-
-// https://github.com/gorhill/uBlock/issues/3474
-// https://github.com/gorhill/uBlock/issues/2823
-//   Foil ability of web pages to identify uBO through
-//   its web accessible resources.
-// https://github.com/gorhill/uBlock/issues/3497
-//   Prevent web pages from interfering with uBO's element picker
-// https://github.com/uBlockOrigin/uBlock-issues/issues/550
-//   Support using a new secret for every network request.
-
-{
-    const root = vAPI.getURL('/');
-    const reSecret = /\?secret=(\w+)/;
-    const shortSecrets = [];
-    let lastShortSecretTime = 0;
-
-    // Long secrets are valid until revoked or uBO restarts. The realm is one
-    // value out of 36^18 = over 10^28 values.
-    const longSecrets = new Set();
-
-    const guard = details => {
-        const match = reSecret.exec(details.url);
-        if ( match === null ) { return { cancel: true }; }
-        const secret = match[1];
-        if ( longSecrets.has(secret) ) { return; }
-        const pos = shortSecrets.indexOf(secret);
-        if ( pos === -1 ) { return { cancel: true }; }
-        shortSecrets.splice(pos, 1);
-    };
-
-    browser.webRequest.onBeforeRequest.addListener(
-        guard,
-        {
-            urls: [ root + 'web_accessible_resources/*' ]
-        },
-        [ 'blocking' ]
-    );
-
-    vAPI.warSecret = {
-        short: ( ) => {
-            if ( shortSecrets.length !== 0 ) {
-                if ( (Date.now() - lastShortSecretTime) > 5000 ) {
-                    shortSecrets.splice(0);
-                } else if ( shortSecrets.length > 256 ) {
-                    shortSecrets.splice(0, shortSecrets.length - 192);
-                }
-            }
-            lastShortSecretTime = Date.now();
-            const secret = vAPI.generateSecret();
-            shortSecrets.push(secret);
-            return secret;
-        },
-        long: previous => {
-            if ( previous !== undefined ) {
-                longSecrets.delete(previous);
-            }
-            const secret = vAPI.generateSecret(3);
-            longSecrets.add(secret);
-            return secret;
-        },
-    };
-}
-
-/******************************************************************************/
-
-vAPI.Net = class {
-    constructor() {
-        this.validTypes = new Set();
-        {
-            const wrrt = browser.webRequest.ResourceType;
-            for ( const typeKey in wrrt ) {
-                if ( Object.hasOwn(wrrt, typeKey) ) {
-                    this.validTypes.add(wrrt[typeKey]);
-                }
-            }
-        }
-        this.suspendableListener = undefined;
-        this.deferredSuspendableListener = undefined;
-        this.listenerMap = new WeakMap();
-        this.suspendDepth = 0;
-        this.unprocessedTabs = new Map();
-
-        browser.webRequest.onBeforeRequest.addListener(
-            details => {
-                this.normalizeDetails(details);
-                if ( this.suspendDepth !== 0 && details.tabId >= 0 ) {
-                    return this.suspendOneRequest(details);
-                }
-                return this.onBeforeSuspendableRequest(details);
-            },
-            this.denormalizeFilters({ urls: [ 'http://*/*', 'https://*/*' ] }),
-            [ 'blocking' ]
-        );
-
-        vAPI.setDefaultIcon('-loading', '');
-    }
-    setOptions(/* options */) {
-    }
-    normalizeDetails(/* details */) {
-    }
-    denormalizeFilters(filters) {
-        const urls = filters.urls || [ '<all_urls>' ];
-        let types = filters.types;
-        if ( Array.isArray(types) ) {
-            types = this.denormalizeTypes(types);
-        }
-        if (
-            (this.validTypes.has('websocket')) &&
-            (types === undefined || types.indexOf('websocket') !== -1) &&
-            (urls.indexOf('<all_urls>') === -1)
-        ) {
-            if ( urls.indexOf('ws://*/*') === -1 ) {
-                urls.push('ws://*/*');
-            }
-            if ( urls.indexOf('wss://*/*') === -1 ) {
-                urls.push('wss://*/*');
-            }
-        }
-        return { types, urls };
-    }
-    denormalizeTypes(types) {
-        return types;
-    }
-    canonicalNameFromHostname(/* hn */) {
-    }
-    addListener(which, clientListener, filters, options) {
-        const actualFilters = this.denormalizeFilters(filters);
-        const actualListener = this.makeNewListenerProxy(clientListener);
-        browser.webRequest[which].addListener(
-            actualListener,
-            actualFilters,
-            options
-        );
-    }
-    onBeforeSuspendableRequest(details) {
-        if ( this.suspendableListener !== undefined ) {
-            return this.suspendableListener(details);
-        }
-        this.onUnprocessedRequest(details);
-    }
-    setSuspendableListener(listener) {
-        for ( const [ tabId, requests ] of this.unprocessedTabs ) {
-            let i = requests.length;
-            while ( i-- ) {
-                const r = listener(requests[i]);
-                if ( r === undefined || r.cancel !== true ) {
-                    requests.splice(i, 1);
-                }
-            }
-            if ( requests.length !== 0 ) { continue; }
-            this.unprocessedTabs.delete(tabId);
-        }
-        if ( this.unprocessedTabs.size !== 0 ) {
-            this.deferredSuspendableListener = listener;
-            listener = details => {
-                const { tabId, type  } = details;
-                if ( type === 'main_frame' && this.unprocessedTabs.has(tabId) ) {
-                    if ( this.removeUnprocessedRequest(tabId) ) {
-                        return this.suspendableListener(details);
-                    }
-                }
-                return this.deferredSuspendableListener(details);
-            };
-        }
-        this.suspendableListener = listener;
-        vAPI.setDefaultIcon('', '');
-    }
-    removeListener(which, clientListener) {
-        const actualListener = this.listenerMap.get(clientListener);
-        if ( actualListener === undefined ) { return; }
-        this.listenerMap.delete(clientListener);
-        browser.webRequest[which].removeListener(actualListener);
-    }
-    makeNewListenerProxy(clientListener) {
-        const actualListener = details => {
-            this.normalizeDetails(details);
-            return clientListener(details);
-        };
-        this.listenerMap.set(clientListener, actualListener);
-        return actualListener;
-    }
-    handlerBehaviorChanged() {
-        browser.webRequest.handlerBehaviorChanged();
-    }
-    onUnprocessedRequest(details) {
-        const { tabId } = details;
-        if ( tabId === -1 ) { return; }
-        if ( this.unprocessedTabs.size === 0 ) {
-            vAPI.setDefaultIcon('-loading', '!');
-        }
-        let requests = this.unprocessedTabs.get(tabId);
-        if ( requests === undefined ) {
-            this.unprocessedTabs.set(tabId, (requests = []));
-        }
-        requests.push(Object.assign({}, details));
-    }
-    hasUnprocessedRequest(tabId) {
-        if ( this.unprocessedTabs.size === 0 ) { return false; }
-        if ( tabId === undefined ) { return true; }
-        return this.unprocessedTabs.has(tabId);
-    }
-    removeUnprocessedRequest(tabId) {
-        if ( this.deferredSuspendableListener === undefined ) {
-            this.unprocessedTabs.clear();
-            return true;
-        }
-        if ( tabId !== undefined ) {
-            this.unprocessedTabs.delete(tabId);
-        } else {
-            this.unprocessedTabs.clear();
-        }
-        if ( this.unprocessedTabs.size !== 0 ) { return false; }
-        this.suspendableListener = this.deferredSuspendableListener;
-        this.deferredSuspendableListener = undefined;
+    onMessage(request, sender, callback) {
+        this.onDispatch(request, sender).then(response => {
+            callback(response);
+        }).catch(( ) => {
+            callback();
+        });
         return true;
-    }
-    suspendOneRequest() {
-    }
-    unsuspendAllRequests() {
-    }
-    suspend() {
-        this.suspendDepth += 1;
-    }
-    unsuspend({ all = false, discard = false } = {}) {
-        if ( this.suspendDepth === 0 ) { return; }
-        if ( all ) {
-            this.suspendDepth = 0;
-        } else {
-            this.suspendDepth -= 1;
-        }
-        if ( this.suspendDepth !== 0 ) { return; }
-        this.unsuspendAllRequests(discard);
-    }
-    headerValue(headers, name) {
-        for ( const header of headers ) {
-            if ( header.name.toLowerCase() === name ) {
-                return header.value.trim();
-            }
-        }
-        return '';
-    }
-    static canSuspend() {
-        return false;
+    },
+
+    start() {
+        browser.runtime.onMessage.addListener(this.onMessage.bind(this));
     }
 };
 
-/******************************************************************************/
-/******************************************************************************/
-
-// To be defined by platform-specific code.
-
-vAPI.scriptletsInjector = (( ) => {
-    self.uBO_scriptletsInjected = '';
-}).toString();
+vAPI.messaging.start();
 
 /******************************************************************************/
 /******************************************************************************/
@@ -1476,77 +744,6 @@ vAPI.commands = browser.commands;
 
 /******************************************************************************/
 /******************************************************************************/
-
-// This is called only once, when everything has been loaded in memory after
-// the extension was launched. It can be used to inject content scripts
-// in already opened web pages, to remove whatever nuisance could make it to
-// the web pages before uBlock was ready.
-//
-// Also being used by ADN to inject content-scripts into dynamically-created
-// iframes, as Chrome does not inject into these by default. This is needed
-// because we often can't block the iframe outright, as we need the ads inside.
-//
-vAPI.onLoadAllCompleted = function(tabId, frameId) { //ADN
-
-    // console.log('C.onLoadAllCompleted: '+tabId, frameId);
-
-    // http://code.google.com/p/chromium/issues/detail?id=410868#c11
-    // Need to be sure to access `vAPI.lastError()` to prevent
-    // spurious warnings in the console.
-    var onScriptInjected = function() {
-        var err = vAPI.lastError();
-        // console.log('C.onScriptInjected: ',err);
-    };
-
-    var scriptStart = function(tabId, frameId) {
-        var manifest = browser.runtime.getManifest();
-        if ( manifest instanceof Object === false ) { return; }
-        for ( var contentScript of manifest.content_scripts ) {
-            for ( var file of contentScript.js ) {
-                injectOne(tabId, frameId, file, 0);
-            }
-        }
-    };
-    var startInTab = function(tab, frameId) { // ADN
-        var µb = µBlock;
-        µb.tabContextManager.commit(tab.id, tab.url);
-        µb.bindTabToPageStore(tab.id, 'tabCommitted', tab); // ADN trying to fix https://github.com/dhowe/AdNauseam/issues/2378
-        // https://github.com/chrisaljoudi/uBlock/issues/129
-        if ( /^https?:\/\//.test(tab.url) ) { // added in ub/1.10.0
-          scriptStart(tab.id, frameId); //why scriptStart itself only take in one parameter?
-        }
-    };
-    var injectOne = function(tabId, frameId, script, cb)  {
-
-      var details = {
-          file: script,
-          allFrames: true,
-          runAt: 'document_idle',
-          matchAboutBlank:true
-      }
-      if (frameId) {
-        details.frameId = frameId;
-        details.matchAboutBlank = true;
-      }
-      vAPI.tabs.injectScript(tabId, details, cb || function(){});
-    };
-    var bindToTabs = function(tabs) {
-        var i = tabs.length;
-        while ( i-- ) {
-            startInTab(tabs[i]);
-        }
-    };
-
-    if (tabId)  {
-        browser.tabs.get(tabId, function(tab) {
-          if (tab) startInTab(tab, frameId); }
-        ); // ADN
-    }
-    else {
-        browser.tabs.query({ url: '<all_urls>' }, bindToTabs);
-    }
-};
-
 
 // https://github.com/gorhill/uBlock/issues/531
 //   Storage area dedicated to admin settings. Read-only.
@@ -1631,19 +828,19 @@ vAPI.adminStorage = (( ) => {
 //       implementation at this point, but we override with the
 //       background-side implementation.
 vAPI.localStorage = {
-    start: async function() {
-        if ( this.cache instanceof Promise ) { return this.cache; }
-        if ( this.cache instanceof Object ) { return this.cache; }
-        this.cache = vAPI.storage.get('localStorage').then(bin => {
-            this.cache = bin && bin.localStorage || {};
-        });
+    async start() {
+        if ( this.cache === undefined ) {
+            this.cache = vAPI.storage.get('localStorage').then(bin => {
+                this.cache = bin && bin.localStorage || {};
+            });
+        }
         return this.cache;
     },
-    clear: function() {
+    clear() {
         this.cache = {};
         return vAPI.storage.set({ localStorage: this.cache });
     },
-    getItem: function(key) {
+    getItem(key) {
         if ( this.cache instanceof Object === false ) {
             console.info(`localStorage.getItem('${key}') not ready`);
             return null;
@@ -1651,15 +848,15 @@ vAPI.localStorage = {
         const value = this.cache[key];
         return value !== undefined ? value : null;
     },
-    getItemAsync: async function(key) {
+    async getItemAsync(key) {
         await this.start();
         const value = this.cache[key];
-        return value !== undefined ? value : null;
+        return value ?? null;
     },
-    removeItem: async function(key) {
-        this.setItem(key);
+    removeItem(key) {
+        return this.setItem(key);
     },
-    setItem: async function(key, value = undefined) {
+    async setItem(key, value = undefined) {
         await this.start();
         if ( value === this.cache[key] ) { return; }
         this.cache[key] = value;
@@ -1873,20 +1070,18 @@ vAPI.cloud = (( ) => {
         return { used: results[0], total: results[1], max: QUOTA_BYTES };
     };
 
-    const getOptions = function(callback) {
-        if ( typeof callback !== 'function' ) { return; }
-        callback(options);
+    const getOptions = function() {
+        return options;
     };
 
-    const setOptions = function(details, callback) {
+    const setOptions = function(details) {
         if ( typeof details !== 'object' || details === null ) { return; }
 
         if ( typeof details.deviceName === 'string' ) {
             vAPI.localStorage.setItem('deviceName', details.deviceName);
             options.deviceName = details.deviceName;
         }
-
-        getOptions(callback);
+        return getOptions();
     };
 
     return { push, pull, used, getOptions, setOptions };

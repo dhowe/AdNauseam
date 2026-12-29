@@ -91,7 +91,7 @@
     "128": "img/icon_128.png"
   },
   "manifest_version": 2,
-  "minimum_chrome_version": "93.0",
+  "minimum_chrome_version": "119.0",
   "name": "AdNauseam",
   "options_ui": {
     "page": "dashboard.html#options.html",
