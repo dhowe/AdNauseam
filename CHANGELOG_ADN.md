@@ -1,5 +1,5 @@
 
-# 3.29.6.1
+# 3.29.8
 
 - [Merge to uBlock Origin v1.78.2](https://github.com/dhowe/AdNauseam/pull/2876)
 
